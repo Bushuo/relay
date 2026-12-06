@@ -1200,7 +1200,7 @@ fn write_internal_assets(
     if let Some(previous) = shared_plans.get(&plan) {
         writeln!(str, "let {}Converter = {}Converter", name, previous).unwrap();
     } else {
-        writeln!(str, "let {}Converter: JSON.t = %raw(json`{}`)", name, plan).unwrap();
+        writeln!(str, "let {}Converter: JSON.t = %raw(`{}`)", name, plan).unwrap();
         shared_plans.insert(plan, name.clone());
     }
 

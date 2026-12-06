@@ -115,7 +115,7 @@ pub fn rescript_make_operation_type_and_node_text(
     if referenced_imports.len() == 0 {
         writeln!(
             str,
-            "let node: operationType = %raw(json` {} `)",
+            "let node: operationType = %raw(` {} `)",
             &replaced_text
         )
         .unwrap()
@@ -189,7 +189,7 @@ pub fn rescript_make_operation_type_and_node_text(
         .unwrap();
 
         // Print artifact and close fn
-        writeln!(str, "  %raw(json`{}`)\n}})", &replaced_text).unwrap();
+        writeln!(str, "  %raw(`{}`)\n}})", &replaced_text).unwrap();
 
         // Write node via makeNode and pass all referenced variables
         writeln!(
@@ -571,6 +571,27 @@ pub fn write_codesplits_node_modifier(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_operation_node_is_an_untagged_template() {
+        let output = rescript_make_operation_type_and_node_text("{}", false, false, false);
+        assert!(output.contains("let node: operationType = %raw(` {} `)"));
+        assert!(!output.contains("%raw(json`"));
+    }
+
+    #[test]
+    fn raw_node_with_imports_is_an_untagged_template() {
+        let output = rescript_make_operation_type_and_node_text(
+            "{operation: rescript_graphql_node_TestQuery}",
+            false,
+            false,
+            false,
+        );
+        assert!(output.contains("%raw(`{operation: rescript_graphql_node_TestQuery}`)"));
+        assert!(!output.contains("%raw(json`"));
+        assert!(output.contains("TestQuery_graphql.node"));
+    }
+
     #[test]
     fn find_used_additional_operations() {
         assert_eq!(
