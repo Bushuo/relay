@@ -54,7 +54,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
         run: |
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "$SOURCE_SHA"
           test "$(shasum -a 256 compiler/Cargo.lock | cut -d ' ' -f 1)" = de11f51eeb291b1f26d0bddfb2983b399dbc0f3b2bcd3f9bbc165191b0a02ef1
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
@@ -76,7 +76,7 @@ jobs:
           cp "compiler/target/$TARGET/release/relay" dist/relay
           chmod +x dist/relay
           dist/relay --version
-          git rev-parse HEAD > dist/SOURCE_COMMIT
+          git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD > dist/SOURCE_COMMIT
           rustc +1.93.1 --version > dist/TOOLCHAIN
           cp compiler/Cargo.lock dist/Cargo.lock
           if [ "${{ runner.os }}" = Linux ]; then ldd dist/relay > dist/DEPENDENCIES; fi
