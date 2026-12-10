@@ -1,7 +1,8 @@
 // Compare portable suffix globs against Watchman's scalar suffix semantics.
 // Works with distro 4.9 and current Watchman; includes live subscriptions.
 import assert from 'node:assert/strict';
-import {spawn,spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
+import {createConnection} from 'node:net';
 import {mkdtempSync,mkdirSync,writeFileSync,unlinkSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
@@ -40,10 +41,12 @@ try{
  }
  for(const [name,expression] of [['scalar',selection(scalar)],['portable',selection(portable)]]){
   const state={initial:false,added:false,removed:false};events.set(name,state);
-  const child=spawn('watchman',['--no-pretty','-j','--persistent'],{stdio:['pipe','pipe','pipe']});subscribers.push(child);
-  let pending='',errors='';child.stderr.on('data',data=>{errors+=data;});
-  child.on('error',rejectDone);child.on('exit',code=>rejectDone(new Error(name+' subscription exited '+code+' '+errors)));
-  child.stdout.on('data',data=>{
+  // Use Watchman's JSON socket protocol directly: old CLI persistent stdout
+  // can be block-buffered when piped, unlike daemon subscription delivery.
+  const socket=createConnection(cli(['get-sockname']).sockname);subscribers.push(socket);
+  let pending='';
+  socket.on('error',rejectDone);
+  socket.on('data',data=>{
    pending+=data;
    let end;
    while((end=pending.indexOf('\n'))!==-1){
@@ -51,21 +54,21 @@ try{
     try{
      const event=JSON.parse(line);assert(!event.error,event.error);
      if(event.subscription){
-      if(event.is_fresh_instance){assert.deepEqual(event.files.filter(f=>f.exists).map(f=>f.name).sort(),accepted.toSorted());state.initial=true;}
+      if(!state.initial){assert.deepEqual(event.files.filter(f=>f.exists).map(f=>f.name).sort(),accepted.toSorted());state.initial=true;}
       else for(const file of event.files){assert.notEqual(file.name,ignored);if(file.name===added&&file.exists)state.added=true;if(file.name===removed&&!file.exists)state.removed=true;}
       check();
      }
     }catch(error){rejectDone(error);}
    }
   });
-  child.stdin.end(JSON.stringify(['subscribe',root,name,{expression,fields:['name','exists']}])+'\n');
+  socket.on('connect',()=>socket.write(JSON.stringify(['subscribe',root,name,{expression,fields:['name','exists']}])+'\n'));
  }
- deadline=setTimeout(()=>rejectDone(new Error('subscription timeout')),30000);
+ deadline=setTimeout(()=>rejectDone(new Error('subscription timeout: '+JSON.stringify([...events]))),30000);
  await done;
  assert.deepEqual(query(selection(scalar)),[...accepted.filter(name=>name!==removed),added].toSorted());
  assert.deepEqual(query(selection(portable)),[...accepted.filter(name=>name!==removed),added].toSorted());
  console.log('PASS scalar/portable subscriptions: mixed-case hidden create, delete, excluded create, subsequent query');
  console.log(JSON.stringify({version:cli(['version']).version,status:'passed'}));
 }finally{
- clearTimeout(deadline);for(const child of subscribers)child.kill('SIGTERM');cli(['watch-del',root]);
+ clearTimeout(deadline);for(const socket of subscribers)socket.destroy();cli(['watch-del',root]);
 }
