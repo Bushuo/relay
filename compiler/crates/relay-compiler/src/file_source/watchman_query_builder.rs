@@ -120,41 +120,20 @@ fn get_sources_dir_exprs(
 
 fn get_project_file_ext_expr(typegen_language: TypegenLanguage) -> Expr {
     // Ending in *.js(x) or *.ts(x) depending on the project language.
-    expr_suffixes(match &typegen_language {
-        TypegenLanguage::ReScript => &["res"],
-        TypegenLanguage::Flow | TypegenLanguage::JavaScript => &["js", "jsx"],
-        TypegenLanguage::TypeScript => &["js", "jsx", "ts", "tsx"],
+    Expr::Suffix(match &typegen_language {
+        TypegenLanguage::ReScript => vec![PathBuf::from("res")],
+        TypegenLanguage::Flow | TypegenLanguage::JavaScript => {
+            vec![PathBuf::from("js"), PathBuf::from("jsx")]
+        }
+        TypegenLanguage::TypeScript => {
+            vec![
+                PathBuf::from("js"),
+                PathBuf::from("jsx"),
+                PathBuf::from("ts"),
+                PathBuf::from("tsx"),
+            ]
+        }
     })
-}
-
-// watchman_client serializes Suffix as an array, even for one extension.
-// Distro Watchman 4.9 supports only scalar suffixes. Basename globs with
-// explicit ASCII case pairs have identical suffix semantics for these fixed
-// ASCII extensions, including dotfiles, without requiring newer suffix-set
-// support or an optional PCRE capability. Directory/exclusion terms and the
-// subscription expression remain unchanged.
-fn expr_suffixes(suffixes: &[&str]) -> Expr {
-    expr_any(
-        suffixes
-            .iter()
-            .map(|suffix| {
-                let mut glob = String::from("*.");
-                for character in suffix.chars() {
-                    assert!(character.is_ascii_lowercase());
-                    glob.push('[');
-                    glob.push(character);
-                    glob.push(character.to_ascii_uppercase());
-                    glob.push(']');
-                }
-                Expr::Match(MatchTerm {
-                    glob,
-                    wholename: false,
-                    include_dot_files: true,
-                    ..Default::default()
-                })
-            })
-            .collect(),
-    )
 }
 
 fn expr_files_in_dirs(roots: Vec<PathBuf>) -> Expr {
@@ -169,7 +148,7 @@ fn expr_files_in_dirs(roots: Vec<PathBuf>) -> Expr {
 fn expr_graphql_files_in_dirs(roots: Vec<PathBuf>) -> Expr {
     Expr::All(vec![
         // ending in *.graphql or *.gql
-        expr_suffixes(&["graphql", "gql"]),
+        Expr::Suffix(vec!["graphql".into(), "gql".into()]),
         // in one of the extension directories
         expr_files_in_dirs(roots),
     ])
@@ -178,7 +157,7 @@ fn expr_graphql_files_in_dirs(roots: Vec<PathBuf>) -> Expr {
 // Expression to get all graphql items by path or path of containing folder.
 fn expr_graphql_file_or_dir_contents(paths: Vec<PathBuf>) -> Expr {
     Expr::All(vec![
-        expr_suffixes(&["graphql", "gql"]),
+        Expr::Suffix(vec!["graphql".into(), "gql".into()]),
         Expr::Any(vec![
             Expr::Name(NameTerm {
                 paths: paths.clone(),
@@ -199,74 +178,5 @@ fn expr_any(expressions: Vec<Expr>) -> Expr {
         0 => panic!("expr_any called with empty expressions, this is an invalid query."),
         1 => expressions.into_iter().next().unwrap(),
         _ => Expr::Any(expressions),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn globs(expression: Expr) -> Vec<String> {
-        match expression {
-            Expr::Match(term) => {
-                assert!(!term.wholename);
-                assert!(term.include_dot_files);
-                vec![term.glob]
-            }
-            Expr::Any(terms) => terms.into_iter().flat_map(globs).collect(),
-            other => panic!("expected portable suffix globs, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn source_extensions_preserve_ascii_case_and_hidden_files() {
-        assert_eq!(
-            globs(get_project_file_ext_expr(TypegenLanguage::ReScript)),
-            vec!["*.[rR][eE][sS]"]
-        );
-        for language in [TypegenLanguage::Flow, TypegenLanguage::JavaScript] {
-            assert_eq!(
-                globs(get_project_file_ext_expr(language)),
-                vec!["*.[jJ][sS]", "*.[jJ][sS][xX]"]
-            );
-        }
-        assert_eq!(
-            globs(get_project_file_ext_expr(TypegenLanguage::TypeScript)),
-            vec![
-                "*.[jJ][sS]",
-                "*.[jJ][sS][xX]",
-                "*.[tT][sS]",
-                "*.[tT][sS][xX]"
-            ]
-        );
-    }
-
-    #[test]
-    fn schema_extension_filters_keep_their_directory_terms() {
-        for expression in [
-            expr_graphql_files_in_dirs(vec!["schema".into()]),
-            expr_graphql_file_or_dir_contents(vec!["schema".into()]),
-        ] {
-            let Expr::All(mut terms) = expression else {
-                panic!("schema filter must retain its allof expression");
-            };
-            assert_eq!(terms.len(), 2);
-            assert_eq!(
-                globs(terms.remove(0)),
-                vec!["*.[gG][rR][aA][pP][hH][qQ][lL]", "*.[gG][qQ][lL]"]
-            );
-        }
-    }
-
-    #[test]
-    fn serialized_query_uses_basename_match_not_suffix_arrays() {
-        let expression = serde_json::to_value(expr_suffixes(&["res"])).unwrap();
-        assert_eq!(
-            expression,
-            serde_json::json!([
-                "match", "*.[rR][eE][sS]", "basename",
-                {"includedotfiles": true, "noescape": false}
-            ])
-        );
     }
 }
