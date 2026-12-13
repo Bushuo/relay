@@ -25,13 +25,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
+          # Static musl on Linux x64, matching upstream Relay / rescript-relay PR693.
+          # No Linux ARM64 artifact: Gongbu's Docker codegen stage is amd64.
+          - target: x86_64-unknown-linux-musl
             os: ubuntu-24.04
             container: debian:bookworm
-            artifact: relay-compiler-linux-x64
+            artifact: relay-compiler-linux-musl
+            features: persist-query/vendored
           - target: aarch64-apple-darwin
             os: macos-15
             artifact: relay-compiler-macos-arm64
+            features: ''
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     timeout-minutes: 45
@@ -39,11 +43,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Install Bookworm build dependencies
+      - name: Install Bookworm musl build dependencies
         if: runner.os == 'Linux'
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential curl ca-certificates git pkg-config libssl-dev perl libdigest-sha-perl
+          apt-get install -y --no-install-recommends \
+            build-essential curl ca-certificates git pkg-config \
+            musl-tools perl libdigest-sha-perl file binutils
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Bushuo/relay
@@ -62,12 +68,24 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Build the pinned Relay 20.1.1 compiler
         working-directory: compiler
-        run: cargo +1.93.1 build --locked --release --target ${{ matrix.target }} -p relay
+        env:
+          TARGET: ${{ matrix.target }}
+          FEATURES: ${{ matrix.features }}
+        run: |
+          if [ -n "$FEATURES" ]; then
+            cargo +1.93.1 build --locked --release --target "$TARGET" -p relay -F "$FEATURES"
+          else
+            cargo +1.93.1 build --locked --release --target "$TARGET" -p relay
+          fi
       - name: Test generator branches and conversion types
         working-directory: compiler
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          cargo +1.93.1 test --locked --release --target ${{ matrix.target }} -p relay-compiler --lib artifact_content::rescript_relay_utils::tests
-          cargo +1.93.1 test --locked --release --target ${{ matrix.target }} -p relay-typegen --lib
+          # Unit suites do not link the persist-query TLS stack; keep them
+          # feature-free so -F persist-query/vendored stays binary-only.
+          cargo +1.93.1 test --locked --release --target "$TARGET" -p relay-compiler --lib artifact_content::rescript_relay_utils::tests
+          cargo +1.93.1 test --locked --release --target "$TARGET" -p relay-typegen --lib
       - name: Verify and record binary provenance
         env:
           TARGET: ${{ matrix.target }}
@@ -79,7 +97,26 @@ jobs:
           git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD > dist/SOURCE_COMMIT
           rustc +1.93.1 --version > dist/TOOLCHAIN
           cp compiler/Cargo.lock dist/Cargo.lock
-          if [ "${{ runner.os }}" = Linux ]; then ldd dist/relay > dist/DEPENDENCIES; fi
+          if [ "${{ runner.os }}" = Linux ]; then
+            file dist/relay | tee dist/FILE
+            # Fully static: ldd reports either "not a dynamic executable" or
+            # "statically linked", and must not list libssl/libcrypto/libc.so.
+            set +e
+            ldd_out=$(ldd dist/relay 2>&1)
+            ldd_status=$?
+            set -e
+            printf '%s\n' "$ldd_out" | tee dist/DEPENDENCIES
+            if printf '%s' "$ldd_out" | grep -Eiq 'libssl|libcrypto|libc\.so'; then
+              echo 'ERROR: Linux musl compiler is not statically linked' >&2
+              exit 1
+            fi
+            if ! printf '%s' "$ldd_out" | grep -Eiq 'not a dynamic executable|statically linked'; then
+              if [ "$ldd_status" -eq 0 ]; then
+                echo 'ERROR: unexpected dynamic linkage for musl compiler' >&2
+                exit 1
+              fi
+            fi
+          fi
           (cd dist && shasum -a 256 relay SOURCE_COMMIT TOOLCHAIN Cargo.lock > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
