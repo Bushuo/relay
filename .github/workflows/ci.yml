@@ -31,7 +31,7 @@ jobs:
             os: ubuntu-24.04
             container: debian:bookworm
             artifact: relay-compiler-linux-musl
-            features: persist-query/vendored
+            features: vendored
           - target: aarch64-apple-darwin
             os: macos-15
             artifact: relay-compiler-macos-arm64

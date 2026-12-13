@@ -85,3 +85,6 @@ fixture-tests = { path = "../fixture-tests" }
 futures-util = { version = "0.3.30", features = ["compat"] }
 graphql-test-helpers = { path = "../graphql-test-helpers" }
 relay-test-schema = { path = "../relay-test-schema" }
+
+[features]
+vendored = ["persist-query/vendored"]
