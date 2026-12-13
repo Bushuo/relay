@@ -81,10 +81,15 @@ jobs:
         working-directory: compiler
         env:
           TARGET: ${{ matrix.target }}
+          FEATURES: ${{ matrix.features }}
         run: |
-          # Unit suites do not link the persist-query TLS stack; keep them
-          # feature-free so -F persist-query/vendored stays binary-only.
-          cargo +1.93.1 test --locked --release --target "$TARGET" -p relay-compiler --lib artifact_content::rescript_relay_utils::tests
+          # relay-compiler pulls persist-query/openssl; musl needs vendored TLS
+          # for the same reason as the binary build.
+          if [ -n "$FEATURES" ]; then
+            cargo +1.93.1 test --locked --release --target "$TARGET" -p relay-compiler --lib artifact_content::rescript_relay_utils::tests -F "$FEATURES"
+          else
+            cargo +1.93.1 test --locked --release --target "$TARGET" -p relay-compiler --lib artifact_content::rescript_relay_utils::tests
+          fi
           cargo +1.93.1 test --locked --release --target "$TARGET" -p relay-typegen --lib
       - name: Verify and record binary provenance
         env:
